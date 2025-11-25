@@ -57,6 +57,7 @@ pub enum Token<'src> {
 pub struct Lexer;
 
 impl Lexer {
+    #[must_use] 
     pub fn run(src: &[char]) -> Vec<Token> {
         let mut tokens = Vec::with_capacity(10);
         let src_len = src.len();
@@ -143,16 +144,17 @@ impl Lexer {
             };
 
             tokens.push(token);
-            debug_assert!(i > prev_i)
+            debug_assert!(i > prev_i);
         }
 
         tokens
     }
 
+    #[must_use] 
     pub fn parse_identifier(src: &[char], start: usize, end: usize) -> Token<'_> {
         let ident: String = src[start..end]
             .iter()
-            .map(|c| c.to_ascii_lowercase())
+            .map(char::to_ascii_lowercase)
             .collect();
 
         match ident.as_str() {
@@ -203,6 +205,7 @@ impl Lexer {
         }
     }
 
+    #[must_use] 
     pub fn peek_and_match_next_token(src: &[char], start: usize, check_str: &str) -> bool {
         let Some(mut next_token_start) = src[start..].iter().position(|c| !c.is_ascii_whitespace())
         else {
@@ -239,5 +242,5 @@ pub fn parse(src: &str) {
     let chars: Vec<char> = src.chars().collect();
     // lex the code
     let tokens = Lexer::run(&chars);
-    println!("{:?}", tokens);
+    println!("{tokens:?}");
 }

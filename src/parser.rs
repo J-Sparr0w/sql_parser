@@ -217,7 +217,7 @@ impl Lexer {
             return false;
         };
 
-        next_token_end = next_token_start + next_token_end;
+        next_token_end += next_token_start;
 
         let next_ident: &[char] = &src[next_token_start..next_token_end];
 

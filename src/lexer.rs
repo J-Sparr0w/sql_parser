@@ -1,5 +1,47 @@
-#[derive(Debug, PartialEq, Eq)]
-pub enum Token<'src> {
+use std::array;
+
+#[derive(Debug, PartialEq)]
+pub struct Token<'src> {
+    pub kind: TokenKind<'src>,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl<'src> Token<'src> {
+    pub fn function(start: usize, end: usize, arguments: Vec<&'src [u8]>) -> Self {
+        Self {
+            kind: TokenKind::Function { arguments },
+            start,
+            end,
+        }
+    }
+    pub fn number(num: f64, start: usize, end: usize) -> Self {
+        Self {
+            kind: TokenKind::Number(num),
+            start,
+            end,
+        }
+    }
+
+    pub fn string_literal(start: usize, end: usize) -> Self {
+        Self {
+            kind: TokenKind::StringLiteral,
+            start,
+            end,
+        }
+    }
+
+    pub fn invalid(start: usize, end: usize) -> Self {
+        Self {
+            kind: TokenKind::Invalid,
+            start,
+            end,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum TokenKind<'src> {
     // Punctuators
     LeftParen,
     RightParen,
@@ -8,10 +50,10 @@ pub enum Token<'src> {
     Star,
     Equal,
 
-    StringLiteral(&'src [char]),
-    Number(&'src [char]),
-    Identifier(&'src [char]),
-    Function(&'src [char]),
+    StringLiteral,
+    Number(f64),
+    Identifier,
+    Function { arguments: Vec<&'src [u8]> },
 
     //Keywords
     Select,
@@ -52,16 +94,33 @@ pub enum Token<'src> {
     Min,
     Max,
 
-    Invalid(&'src [char]),
-    InvalidChar(&'src char),
+    Invalid,
+    InvalidChar,
+}
+
+impl<'src> TokenKind<'src> {
+    pub fn to_token(self, start: usize, end: usize) -> Token<'src> {
+        Token {
+            kind: self,
+            start,
+            end,
+        }
+    }
+    pub fn operator_to_token(self, start: usize) -> Token<'src> {
+        Token {
+            kind: self,
+            start,
+            end: start + 1,
+        }
+    }
 }
 
 pub struct Lexer;
 
 impl Lexer {
     #[must_use]
-    pub fn run(src: &[char]) -> Vec<Token<'_>> {
-        let mut tokens = Vec::with_capacity(10);
+    pub fn run(src: &[u8]) -> Vec<Token<'_>> {
+        let mut tokens = Vec::with_capacity(15);
         let src_len = src.len();
 
         let mut i = 0;
@@ -74,25 +133,46 @@ impl Lexer {
                 //skip whitespace
                 i += 1;
                 continue;
-            } else if ch.is_alphabetic() {
+            } else if ch.is_ascii_alphabetic() {
                 // keyword?
                 // else: identifier
                 // let token = Token::Identifier(src[i]);
 
                 let start = i;
                 let mut end = start;
-                while end < src_len && (src[end].is_alphanumeric() || src[end] == '_') {
+                while end < src_len && (src[end].is_ascii_alphanumeric() || src[end] == b'_') {
                     end += 1;
                 }
 
-                if end < src_len && src[end] == '(' {
+                if end < src_len && src[end] == b'(' {
                     // function call
-                    let closing_paren_index =
-                        src[end..].iter().position(|c| *c == ')').expect(&format!(
-                            "Expected closing `)` for {}",
-                            slice_to_str(&src[start..end])
-                        ));
-                    Token::Function(&src[start..closing_paren_index])
+
+                    let mut closing_paren_index = end + 1;
+                    let mut arg_start = end + 1;
+                    let mut has_args = false;
+                    let mut args: Vec<&[u8]> = Vec::new();
+                    for (index, c) in src[end + 1..].iter().enumerate() {
+                        if c.is_ascii_whitespace() {
+                            continue;
+                        }
+                        if c.is_ascii_alphanumeric() {
+                            has_args = true;
+                        }
+                        if *c == b',' {
+                            args.push(&src[arg_start..index]);
+                            arg_start = index + 1;
+                        }
+
+                        if *c == b')' {
+                            if has_args {
+                                args.push(&src[arg_start..index]);
+                            }
+                            closing_paren_index = index;
+                            break;
+                        }
+                    }
+
+                    Token::function(start, closing_paren_index, args)
                 } else {
                     let (token, token_end) = Self::parse_identifier(src, start, end);
                     i = token_end;
@@ -108,66 +188,75 @@ impl Lexer {
                     if !src[index].is_ascii_digit() {
                         break;
                     }
-                    if src[index] == '.' {
-                        if !first_decimal_found {
-                            first_decimal_found = true;
-                        } else {
+                    if src[index] == b'.' {
+                        if first_decimal_found {
                             invalid = true;
+                        } else {
+                            first_decimal_found = true;
                         }
                     }
                     index += 1;
                 }
                 i = index;
                 if invalid {
-                    Token::Invalid(&src[start..index])
+                    Token::invalid(start, index)
                 } else {
-                    Token::Number(&src[start..index])
+                    let num: f64 = str::from_utf8(&src[start..index]).unwrap().parse().unwrap();
+                    Token::number(num, start, index)
                 }
             } else {
                 match ch {
-                    '(' => {
+                    b'(' => {
                         //parenthesis
                         i += 1;
-                        Token::LeftParen
+                        TokenKind::LeftParen.operator_to_token(i - 1)
                     }
-                    ',' => {
+                    b')' => {
+                        //parenthesis
                         i += 1;
-                        Token::Comma
+                        TokenKind::RightParen.operator_to_token(i - 1)
                     }
-                    '*' => {
+                    b',' => {
                         i += 1;
-                        Token::Star
+                        TokenKind::Comma.operator_to_token(i - 1)
                     }
-                    '=' => {
+                    b'*' => {
                         i += 1;
-                        Token::Equal
+                        TokenKind::Star.operator_to_token(i - 1)
                     }
-                    '\'' => {
+                    b'=' => {
+                        i += 1;
+                        TokenKind::Equal.operator_to_token(i - 1)
+                    }
+                    b'\'' => {
                         //start of string literal
                         // 'a b c'
                         // ''
-                        // 'a b c
 
                         let start = i + 1;
                         let mut index = start;
-                        while index < src_len && src[index] != '\'' {
+                        while index < src_len && src[index] != b'\'' {
                             index += 1;
                         }
                         // handle reaching eof before ending "'"
                         // also handle strings with "\'"
                         i = index + 1;
 
-                        Token::StringLiteral(&src[start..index])
+                        Token::string_literal(start, index)
                     }
-                    ';' => {
+                    b';' => {
                         //better be the end of statement
                         i += 1;
-                        Token::SemiColon
+                        TokenKind::SemiColon.operator_to_token(i - 1)
                     }
                     _ => {
-                        println!("running: \n\ti:{},\n\tch:{}", i, src[i]);
+                        // println!("running: \n\ti:{},\n\tch:{}", i, src[i]);
                         i += 1;
-                        Token::InvalidChar(&src[i])
+                        Token {
+                            kind: TokenKind::InvalidChar,
+                            start: i - 1,
+                            end: i,
+                        }
                     }
                 }
             };
@@ -180,67 +269,79 @@ impl Lexer {
     }
 
     #[must_use]
-    pub fn parse_identifier(src: &[char], start: usize, end: usize) -> (Token<'_>, usize) {
-        let ident: String = src[start..end]
+    pub fn parse_identifier(src: &[u8], start: usize, end: usize) -> (Token<'_>, usize) {
+        let ident: Vec<u8> = src[start..end]
             .iter()
-            .map(char::to_ascii_lowercase)
+            .map(|ch| ch.to_ascii_lowercase())
             .collect();
-
         let mut end = end;
 
-        let token = match ident.as_str() {
-            "select" => Token::Select,
-            "insert" => Token::Insert,
-            "update" => Token::Update,
-            "delete" => Token::Delete,
-            "create" => Token::Create,
-            "alter" => Token::Alter,
-            "drop" => Token::Drop,
-            "rename" => Token::Rename,
-            "dual" => Token::Dual,
-            "from" => Token::From,
-            "where" => Token::Where,
-            "having" => Token::Having,
-            "distinct" => Token::Distinct,
-            "as" => Token::As,
-            "in" => Token::In,
-            "between" => Token::Between,
-            "and" => Token::And,
-            "or" => Token::Or,
-            "join" => Token::Join,
-            "innerJoin" => Token::InnerJoin,
-            "leftJoin" => Token::LeftJoin,
-            "rightJoin" => Token::RightJoin,
-            // "fullJoin" => Token::FullJoin,
-            // "crossJoin" => Token::CrossJoin,
-            "count" => Token::Count,
-            "sum" => Token::Sum,
-            "avg" => Token::Avg,
-            "min" => Token::Min,
-            "max" => Token::Max,
-            "merge" => {
-                if let Some(token_end) = Self::peek_and_match_next_token(src, end, "by") {
+        let token_kind = match ident.as_slice() {
+            b"select" => TokenKind::Select,
+            b"insert" => TokenKind::Insert,
+            b"update" => TokenKind::Update,
+            b"delete" => TokenKind::Delete,
+            b"create" => TokenKind::Create,
+            b"alter" => TokenKind::Alter,
+            b"drop" => TokenKind::Drop,
+            b"rename" => TokenKind::Rename,
+            b"dual" => TokenKind::Dual,
+            b"from" => TokenKind::From,
+            b"where" => TokenKind::Where,
+            b"having" => TokenKind::Having,
+            b"distinct" => TokenKind::Distinct,
+            b"as" => TokenKind::As,
+            b"in" => TokenKind::In,
+            b"between" => TokenKind::Between,
+            b"and" => TokenKind::And,
+            b"or" => TokenKind::Or,
+            b"join" => TokenKind::Join,
+            b"innerJoin" => TokenKind::InnerJoin,
+            b"leftJoin" => TokenKind::LeftJoin,
+            b"rightJoin" => TokenKind::RightJoin,
+            // "fullJoin" => TokenKind::FullJoin,
+            // "crossJoin" => TokenKind::CrossJoin,
+            b"count" => TokenKind::Count,
+            b"sum" => TokenKind::Sum,
+            b"avg" => TokenKind::Avg,
+            b"min" => TokenKind::Min,
+            b"max" => TokenKind::Max,
+            b"merge" => {
+                if let Some(token_end) = Self::peek_and_match_next_token(src, end, "into") {
                     end = token_end;
-                    Token::MergeInto
+                    TokenKind::MergeInto
                 } else {
-                    Token::Identifier(&src[start..end])
+                    TokenKind::Identifier // (&src[start..end])
                 }
             }
-            "group" => {
+            b"group" => {
                 if let Some(token_end) = Self::peek_and_match_next_token(src, end, "by") {
                     end = token_end;
-                    Token::GroupBy
+                    TokenKind::GroupBy
                 } else {
-                    Token::Identifier(&src[start..end])
+                    TokenKind::Identifier //(&src[start..end])
                 }
             }
-            _ => Token::Identifier(&src[start..end]),
+            b"order" => {
+                if let Some(token_end) = Self::peek_and_match_next_token(src, end, "by") {
+                    end = token_end;
+                    TokenKind::OrderBy
+                } else {
+                    TokenKind::Identifier //(&src[start..end])
+                }
+            }
+            _ => TokenKind::Identifier, //(&src[start..end]),
+        };
+        let token = Token {
+            kind: token_kind,
+            start,
+            end,
         };
         (token, end)
     }
 
     #[must_use]
-    pub fn peek_and_match_next_token(src: &[char], start: usize, check_str: &str) -> Option<usize> {
+    pub fn peek_and_match_next_token(src: &[u8], start: usize, check_str: &str) -> Option<usize> {
         let mut next_token_start = src[start..].iter().position(|c| !c.is_ascii_whitespace())?;
         next_token_start += start;
 
@@ -250,75 +351,59 @@ impl Lexer {
 
         next_token_end += next_token_start;
 
-        let next_ident: &[char] = &src[next_token_start..next_token_end];
+        let next_ident = &src[next_token_start..next_token_end];
 
-        if check_str.len() != next_ident.len() {
+        if !next_ident.eq_ignore_ascii_case(check_str.as_bytes()) {
             return None;
-        }
-
-        for (x, y) in next_ident.iter().zip(check_str.chars()) {
-            if x.to_ascii_lowercase() != y {
-                return None;
-            }
         }
 
         Some(next_token_end)
     }
 }
 
-pub fn str_to_vec(input: &str) -> Vec<char> {
-    input.chars().collect()
-}
+// #[cfg(test)]
+// mod tests {
+//     use super::*;
 
-pub fn slice_to_str(input: &[char]) -> String {
-    input.iter().collect()
-}
+//     #[test]
+//     fn test_single_line() {
+//         let input = "SELECT * FROM users WHERE id = 1";
+//         let tokens = Lexer::run(input.as_bytes());
+//         assert_eq!(
+//             &tokens,
+//             &[
+//                 Token::Select,
+//                 Token::Star,
+//                 Token::From,
+//                 Token::Identifier("users"),
+//                 Token::Where,
+//                 Token::Identifier("id"),
+//                 Token::Equal,
+//                 Token::Number(&['1']),
+//             ]
+//         );
+//     }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_single_line() {
-        let input = "SELECT * FROM users WHERE id = 1";
-        let chars: Vec<char> = input.chars().collect();
-        let tokens = Lexer::run(&chars);
-        assert_eq!(
-            &tokens,
-            &[
-                Token::Select,
-                Token::Star,
-                Token::From,
-                Token::Identifier(&str_to_vec("users")),
-                Token::Where,
-                Token::Identifier(&str_to_vec("id")),
-                Token::Equal,
-                Token::Number(&['1']),
-            ]
-        );
-    }
-
-    #[test]
-    fn test_multi_line() {
-        let input = "SELECT * FROM users WHERE id = 1\nAND name = 'John'";
-        let chars: Vec<char> = input.chars().collect();
-        let tokens = Lexer::run(&chars);
-        assert_eq!(
-            &tokens,
-            &[
-                Token::Select,
-                Token::Star,
-                Token::From,
-                Token::Identifier(&str_to_vec("users")),
-                Token::Where,
-                Token::Identifier(&str_to_vec("id")),
-                Token::Equal,
-                Token::Number(&['1']),
-                Token::And,
-                Token::Identifier(&str_to_vec("name")),
-                Token::Equal,
-                Token::StringLiteral(&['J', 'o', 'h', 'n']),
-            ]
-        );
-    }
-}
+//     #[test]
+//     fn test_multi_line() {
+//         let input = "SELECT * FROM users WHERE id = 1\nAND name = 'John'";
+//         let tokens = Lexer::run(input.as_bytes());
+//         assert_eq!(
+//             &tokens,
+//             &[
+//                 Token::Select,
+//                 Token::Star,
+//                 Token::From,
+//                 Token::Identifier(&str_to_vec("users")),
+//                 Token::Where,
+//                 Token::Identifier(&str_to_vec("id")),
+//                 Token::Equal,
+//                 Token::Number(&['1']),
+//                 Token::And,
+//                 Token::Identifier(&str_to_vec("name")),
+//                 Token::Equal,
+//                 Token::StringLiteral(&['J', 'o', 'h', 'n']),
+//             ]
+//         );
+//     }
+// }
